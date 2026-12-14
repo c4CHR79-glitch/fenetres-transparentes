@@ -1,31 +1,21 @@
 # Fenêtres transparentes
 
-Petite application Windows pour choisir les fenêtres visibles à modifier et régler leur opacité.
+Application Windows au thème futuriste pour régler l'opacité de chaque fenêtre indépendamment.
 
-## Fonctionnement
+## Utilisation
 
-- La liste affiche les fenêtres visibles avec un titre et le nom de leur application.
-- Cochez une ou plusieurs fenêtres, choisissez l'opacité, puis cliquez sur **Appliquer**.
-- Utilisez **Restaurer sélection** ou **Tout restaurer** pour revenir à l'état initial.
-- Les fenêtres modifiées sont également restaurées à la fermeture de l'application.
+- Cliquez sur **Actualiser** pour détecter les fenêtres visibles.
+- Chaque fenêtre apparaît sur une carte avec son propre curseur d'opacité.
+- Réglez le curseur, puis cliquez sur **Appliquer** sur cette carte.
+- **Restaurer** revient à l'état initial de cette fenêtre; **Tout restaurer** restaure toutes les fenêtres modifiées.
+- Les fenêtres modifiées sont aussi restaurées à la fermeture. La recherche filtre par titre ou application.
 
-L'application ne modifie que les fenêtres que vous cochez. Windows et certaines applications peuvent refuser la modification, notamment en cas de différence de privilèges (exécution en administrateur) ou lorsque l'application gère elle-même sa transparence. Les fenêtres protégées et certaines surfaces accélérées par GPU peuvent ne pas être compatibles.
+Certaines fenêtres peuvent refuser la modification, notamment en cas de différence de privilèges ou si l'application gère elle-même sa transparence.
 
-## Prérequis
+## Prérequis et lancement
 
-- Windows 10 ou 11
-- .NET 8 SDK pour compiler
-
-## Compiler et lancer
-
-Depuis un terminal dans le dossier du projet :
+Windows 10/11 et .NET 8 SDK. Dans le dossier du projet :
 
 ```powershell
 dotnet run
-```
-
-Pour produire l'exécutable :
-
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained false
 ```

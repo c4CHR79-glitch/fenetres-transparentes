@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -7,335 +8,263 @@ namespace FenetresTransparentes;
 
 internal sealed class MainForm : Form
 {
-    private readonly ListView _windows = new()
+    private static readonly Color Bg = Color.FromArgb(8, 13, 27);
+    private static readonly Color CardColor = Color.FromArgb(16, 25, 45);
+    private static readonly Color Cyan = Color.FromArgb(52, 220, 235);
+    private static readonly Color Pale = Color.FromArgb(225, 238, 250);
+    private static readonly Color Muted = Color.FromArgb(126, 151, 177);
+    private readonly FlowLayoutPanel _list = new()
     {
-        CheckBoxes = true,
-        Dock = DockStyle.Fill,
-        FullRowSelect = true,
-        GridLines = true,
-        MultiSelect = true,
-        View = View.Details
+        AutoScroll = true, BackColor = Bg, Dock = DockStyle.Fill,
+        FlowDirection = FlowDirection.TopDown, Padding = new Padding(4, 8, 12, 8), WrapContents = false
     };
-
-    private readonly TrackBar _opacity = new()
+    private readonly TextBox _search = new()
     {
-        Minimum = 10,
-        Maximum = 100,
-        TickFrequency = 10,
-        Value = 80,
-        Width = 180,
-        AutoSize = false,
-        Height = 36
+        PlaceholderText = "Rechercher une fenêtre...", Width = 260,
+        BackColor = CardColor, ForeColor = Pale, BorderStyle = BorderStyle.FixedSingle
     };
-
-    private readonly Label _opacityLabel = new()
-    {
-        AutoSize = true,
-        TextAlign = ContentAlignment.MiddleLeft,
-        Padding = new Padding(0, 10, 0, 0)
-    };
-
     private readonly Label _status = new()
     {
-        AutoSize = false,
-        Dock = DockStyle.Fill,
-        TextAlign = ContentAlignment.MiddleLeft,
-        Padding = new Padding(8, 0, 8, 0)
+        AutoSize = false, Dock = DockStyle.Fill, ForeColor = Muted,
+        TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 8, 0)
     };
-
-    private readonly Dictionary<IntPtr, OriginalWindowState> _originalStates = new();
-    private readonly Dictionary<IntPtr, byte> _appliedOpacity = new();
-    private readonly uint _ownProcessId = (uint)Environment.ProcessId;
+    private readonly Label _count = new() { AutoSize = true, ForeColor = Muted, Padding = new Padding(0, 10, 8, 0) };
+    private readonly Button _restoreAll;
+    private readonly Dictionary<IntPtr, OriginalState> _original = new();
+    private readonly Dictionary<IntPtr, byte> _applied = new();
+    private readonly Dictionary<IntPtr, int> _drafts = new();
+    private List<WindowInfo> _detected = new();
 
     public MainForm()
     {
-        Text = "Fenêtres transparentes";
-        MinimumSize = new Size(720, 420);
-        Size = new Size(900, 560);
+        Text = "NEXUS | Contrôle des fenêtres";
+        Size = new Size(1120, 760);
+        MinimumSize = new Size(900, 620);
         StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Bg;
+        ForeColor = Pale;
+        Font = new Font("Segoe UI", 9);
 
-        _windows.Columns.Add("Fenêtre", 430);
-        _windows.Columns.Add("Application", 220);
-        _windows.Columns.Add("Opacité", 100);
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(18, 14, 18, 10), ColumnCount = 1, RowCount = 4 };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        root.Controls.Add(CreateHeader(), 0, 0);
 
-        var toolbar = new FlowLayoutPanel
-        {
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            Height = 52,
-            Padding = new Padding(8),
-            WrapContents = false
-        };
-
-        var refreshButton = new Button { Text = "Actualiser", AutoSize = true };
-        var applyButton = new Button { Text = "Appliquer", AutoSize = true };
-        var restoreSelectedButton = new Button { Text = "Restaurer sélection", AutoSize = true };
-        var restoreAllButton = new Button { Text = "Tout restaurer", AutoSize = true };
-
-        refreshButton.Click += (_, _) => RefreshWindows();
-        applyButton.Click += (_, _) => ApplyToCheckedWindows();
-        restoreSelectedButton.Click += (_, _) => RestoreCheckedWindows();
-        restoreAllButton.Click += (_, _) => RestoreAllWindows();
-        _opacity.ValueChanged += (_, _) => UpdateOpacityLabel();
-
-        toolbar.Controls.Add(new Label
-        {
-            Text = "Opacité :",
-            AutoSize = true,
-            Padding = new Padding(0, 10, 0, 0)
-        });
-        toolbar.Controls.Add(_opacity);
-        toolbar.Controls.Add(_opacityLabel);
-        toolbar.Controls.Add(refreshButton);
-        toolbar.Controls.Add(applyButton);
-        toolbar.Controls.Add(restoreSelectedButton);
-        toolbar.Controls.Add(restoreAllButton);
-
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        layout.Controls.Add(toolbar, 0, 0);
-        layout.Controls.Add(_windows, 0, 1);
-        layout.Controls.Add(_status, 0, 2);
-        Controls.Add(layout);
-
-        UpdateOpacityLabel();
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(0, 10, 0, 0), WrapContents = false };
+        toolbar.Controls.Add(new Label { Text = "FENÊTRES DÉTECTÉES", AutoSize = true, ForeColor = Cyan, Font = new Font("Segoe UI", 9, FontStyle.Bold), Padding = new Padding(0, 10, 4, 0) });
+        toolbar.Controls.Add(_count);
+        toolbar.Controls.Add(_search);
+        var refresh = Button("ACTUALISER", Cyan, Bg, 112);
+        _restoreAll = Button("TOUT RESTAURER", Color.FromArgb(255, 180, 90), Bg, 142);
+        refresh.Click += (_, _) => RefreshWindows();
+        _restoreAll.Click += (_, _) => RestoreAll();
+        toolbar.Controls.Add(refresh);
+        toolbar.Controls.Add(_restoreAll);
+        _search.TextChanged += (_, _) => RenderCards();
+        _list.SizeChanged += (_, _) => ResizeCards();
+        root.Controls.Add(toolbar, 0, 1);
+        root.Controls.Add(_list, 0, 2);
+        root.Controls.Add(_status, 0, 3);
+        Controls.Add(root);
         RefreshWindows();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        var errors = RestoreWindows(_originalStates.Keys.ToArray());
+        var errors = RestoreWindows(_original.Keys.ToArray());
         if (errors.Count > 0)
         {
-            MessageBox.Show(
-                this,
-                "Certaines fenêtres n'ont pas pu être restaurées. Fermez-les ou réessayez, puis quittez l'application.\n\n" +
-                string.Join("\n", errors),
-                "Restauration incomplète",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Certaines fenêtres n'ont pas pu être restaurées.\n\n" + string.Join("\n", errors),
+                "Restauration incomplète", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             e.Cancel = true;
         }
-
         base.OnFormClosing(e);
     }
 
-    private void UpdateOpacityLabel() => _opacityLabel.Text = $"{_opacity.Value}%";
+    private Panel CreateHeader()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = CardColor };
+        panel.Paint += (_, e) =>
+        {
+            using var brush = new LinearGradientBrush(panel.ClientRectangle, Color.FromArgb(19, 38, 68), Color.FromArgb(12, 19, 38), LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(brush, panel.ClientRectangle);
+            using var border = new Pen(Color.FromArgb(75, Cyan));
+            e.Graphics.DrawRectangle(border, 0, 0, panel.Width - 1, panel.Height - 1);
+            using var glow = new Pen(Cyan, 3);
+            e.Graphics.DrawLine(glow, 0, 0, 0, panel.Height);
+        };
+        panel.Controls.Add(new Label { Text = "NEXUS", AutoSize = true, BackColor = Color.Transparent, ForeColor = Pale, Font = new Font("Segoe UI", 25, FontStyle.Bold), Location = new Point(24, 14) });
+        panel.Controls.Add(new Label { Text = "CONTRÔLE DE TRANSPARENCE DES FENÊTRES", AutoSize = true, BackColor = Color.Transparent, ForeColor = Cyan, Font = new Font("Segoe UI", 9, FontStyle.Bold), Location = new Point(27, 68) });
+        var online = new Label { Text = "SYSTEM ONLINE  //  WINDOWS CONTROL", AutoSize = true, BackColor = Color.Transparent, ForeColor = Muted, Font = new Font("Consolas", 9) };
+        panel.Controls.Add(online);
+        panel.Resize += (_, _) => online.Location = new Point(panel.ClientSize.Width - online.Width - 22, 42);
+        return panel;
+    }
+
+    private static Button Button(string text, Color color, Color background, int width)
+    {
+        var button = new Button
+        {
+            Text = text, Width = width, Height = 34, AutoSize = false,
+            BackColor = background, ForeColor = color, FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false, Font = new Font("Segoe UI", 8, FontStyle.Bold),
+            Cursor = Cursors.Hand, Margin = new Padding(7, 0, 0, 0)
+        };
+        button.FlatAppearance.BorderColor = Color.FromArgb(70, color);
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(35, color);
+        return button;
+    }
 
     private void RefreshWindows()
     {
-        var checkedHandles = _windows.CheckedItems
-            .Cast<ListViewItem>()
-            .Select(item => (IntPtr)item.Tag!)
-            .ToHashSet();
-
-        _windows.BeginUpdate();
-        _windows.Items.Clear();
-        foreach (var window in EnumerateWindows())
-        {
-            var item = new ListViewItem(window.Title)
-            {
-                Tag = window.Handle,
-                Checked = checkedHandles.Contains(window.Handle)
-            };
-            item.SubItems.Add(window.ProcessName);
-            item.SubItems.Add(GetOpacityText(window.Handle));
-            _windows.Items.Add(item);
-        }
-        _windows.EndUpdate();
-        _status.Text = $"{_windows.Items.Count} fenêtre(s) visible(s). Cochez celles à modifier.";
+        _detected = EnumerateWindows().ToList();
+        var alive = _detected.Select(w => w.Handle).ToHashSet();
+        foreach (var handle in _drafts.Keys.Where(h => !alive.Contains(h)).ToArray()) _drafts.Remove(handle);
+        _count.Text = $"// {_detected.Count:00}";
+        _status.Text = $"SYSTÈME PRÊT  •  {_detected.Count} fenêtre(s) visible(s) détectée(s)";
+        RenderCards();
     }
 
-    private static IEnumerable<WindowEntry> EnumerateWindows()
+    private void RenderCards()
     {
-        var result = new List<WindowEntry>();
+        _list.SuspendLayout();
+        _list.Controls.Clear();
+        var query = _search.Text.Trim();
+        foreach (var window in _detected.Where(w => query.Length == 0 ||
+            w.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+            w.Process.Contains(query, StringComparison.CurrentCultureIgnoreCase)))
+            _list.Controls.Add(CreateCard(window, CardWidth()));
+        _list.ResumeLayout();
+        _restoreAll.Enabled = _original.Count > 0;
+        if (_detected.Count == 0) _status.Text = "Aucune fenêtre détectée. Cliquez sur ACTUALISER pour réessayer.";
+    }
+
+    private int CardWidth() => Math.Max(620, _list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 34);
+
+    private void ResizeCards()
+    {
+        foreach (Control card in _list.Controls) card.Width = CardWidth();
+    }
+
+    private Panel CreateCard(WindowInfo window, int width)
+    {
+        var card = new Panel { Width = width, Height = 138, Margin = new Padding(0, 0, 0, 12), BackColor = CardColor, Padding = new Padding(12) };
+        card.Paint += (_, e) => { using var pen = new Pen(Color.FromArgb(65, Cyan)); e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1); };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = CardColor, Padding = new Padding(8, 4, 8, 4), ColumnCount = 3, RowCount = 2 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 19));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.Controls.Add(new Label { Text = window.Title, Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = Pale, Font = new Font("Segoe UI", 11, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+        grid.Controls.Add(new Label { Text = window.Process.ToUpperInvariant(), Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = Muted, Font = new Font("Consolas", 9), TextAlign = ContentAlignment.MiddleRight }, 2, 0);
+
+        var current = ReadOpacity(window.Handle);
+        var initial = _drafts.TryGetValue(window.Handle, out var draft) ? draft : current ?? 100;
+        var slider = new TrackBar { Dock = DockStyle.Fill, BackColor = CardColor, Minimum = 10, Maximum = 100, TickFrequency = 10, Value = Math.Clamp(initial, 10, 100), Enabled = current.HasValue, AutoSize = false, Height = 42, Margin = new Padding(0, 4, 8, 0) };
+        var percent = new Label { Dock = DockStyle.Fill, Text = $"{slider.Value}%", ForeColor = Cyan, Font = new Font("Consolas", 15, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = CardColor, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var apply = Button("APPLIQUER", Cyan, CardColor, 88);
+        var reset = Button("RESTAURER", Muted, CardColor, 88);
+        apply.Enabled = current.HasValue;
+        reset.Enabled = _original.ContainsKey(window.Handle);
+        actions.Controls.Add(reset);
+        actions.Controls.Add(apply);
+        slider.ValueChanged += (_, _) => { percent.Text = $"{slider.Value}%"; _drafts[window.Handle] = slider.Value; };
+        apply.Click += (_, _) => ApplyToWindow(window.Handle, slider.Value);
+        reset.Click += (_, _) => RestoreOne(window.Handle);
+        grid.Controls.Add(slider, 0, 1);
+        grid.Controls.Add(percent, 1, 1);
+        grid.Controls.Add(actions, 2, 1);
+        card.Controls.Add(grid);
+        return card;
+    }
+
+    private static IEnumerable<WindowInfo> EnumerateWindows()
+    {
+        var result = new List<WindowInfo>();
+        var ownPid = (uint)Environment.ProcessId;
         EnumWindows((handle, _) =>
         {
-            if (!IsWindowVisible(handle) || handle == IntPtr.Zero)
-            {
-                return true;
-            }
-
-            var length = GetWindowTextLength(handle);
-            if (length == 0)
-            {
-                return true;
-            }
-
-            var title = new StringBuilder(length + 1);
-            if (GetWindowText(handle, title, title.Capacity) == 0)
-            {
-                return true;
-            }
-
-            GetWindowThreadProcessId(handle, out var processId);
-            if (processId == (uint)Environment.ProcessId)
-            {
-                return true;
-            }
-
-            result.Add(new WindowEntry(handle, title.ToString(), GetProcessName(processId)));
+            if (!IsWindowVisible(handle) || GetWindowTextLength(handle) == 0) return true;
+            var title = new StringBuilder(GetWindowTextLength(handle) + 1);
+            if (GetWindowText(handle, title, title.Capacity) == 0) return true;
+            GetWindowThreadProcessId(handle, out var pid);
+            if (pid != ownPid) result.Add(new WindowInfo(handle, title.ToString(), ProcessName(pid)));
             return true;
         }, IntPtr.Zero);
         return result;
     }
 
-    private static string GetProcessName(uint processId)
+    private static string ProcessName(uint pid)
     {
-        try
-        {
-            using var process = Process.GetProcessById((int)processId);
-            return process.ProcessName;
-        }
-        catch (ArgumentException)
-        {
-            return "Inconnu";
-        }
-        catch (InvalidOperationException)
-        {
-            return "Inconnu";
-        }
-        catch (Win32Exception)
-        {
-            return "Inconnu";
-        }
+        try { using var process = Process.GetProcessById((int)pid); return process.ProcessName; }
+        catch (ArgumentException) { return "Inconnu"; }
+        catch (InvalidOperationException) { return "Inconnu"; }
+        catch (Win32Exception) { return "Inconnu"; }
     }
 
-    private string GetOpacityText(IntPtr handle)
+    private int? ReadOpacity(IntPtr handle)
     {
-        if (_appliedOpacity.TryGetValue(handle, out var applied))
-        {
-            return $"{(int)Math.Round(applied * 100.0 / 255)}%";
-        }
-
-        var exStyle = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
-        if ((exStyle & WsExLayered) == 0)
-        {
-            return "100%";
-        }
-
-        if (GetLayeredWindowAttributes(handle, out _, out var alpha, out var flags) && (flags & LwaAlpha) != 0)
-        {
-            return $"{(int)Math.Round(alpha * 100.0 / 255)}%";
-        }
-
-        return "Gérée par l’application";
+        if (_applied.TryGetValue(handle, out var applied)) return (int)Math.Round(applied * 100.0 / 255);
+        if ((GetWindowLongPtr(handle, GwlExStyle).ToInt64() & WsExLayered) == 0) return 100;
+        if (!GetLayeredWindowAttributes(handle, out _, out var alpha, out var flags)) return null;
+        return (flags & LwaAlpha) != 0 ? (int)Math.Round(alpha * 100.0 / 255) : 100;
     }
 
-    private void ApplyToCheckedWindows()
+    private void ApplyToWindow(IntPtr handle, int percent)
     {
-        var handles = GetCheckedHandles();
-        if (handles.Length == 0)
-        {
-            _status.Text = "Cochez au moins une fenêtre.";
-            return;
-        }
-
-        var errors = new List<string>();
-        foreach (var handle in handles)
-        {
-            try
-            {
-                ApplyOpacity(handle, (byte)Math.Round(_opacity.Value * 255.0 / 100));
-            }
-            catch (InvalidOperationException ex)
-            {
-                errors.Add($"{GetWindowDescription(handle)} : {ex.Message}");
-            }
-            catch (Win32Exception ex)
-            {
-                errors.Add($"{GetWindowDescription(handle)} : {ex.Message}");
-            }
-        }
-
+        string message;
+        try { ApplyOpacity(handle, (byte)Math.Round(percent * 255.0 / 100)); message = $"OPACITÉ APPLIQUÉE  •  {Description(handle)}  •  {percent}%"; }
+        catch (InvalidOperationException ex) { message = $"ÉCHEC  •  {Description(handle)} : {ex.Message}"; }
+        catch (Win32Exception ex) { message = $"ÉCHEC  •  {Description(handle)} : {ex.Message}"; }
         RefreshWindows();
-        _status.Text = errors.Count == 0
-            ? $"Opacité appliquée à {handles.Length} fenêtre(s)."
-            : $"Échec pour {errors.Count} fenêtre(s) : {string.Join(" | ", errors)}";
+        _status.Text = message;
     }
 
     private void ApplyOpacity(IntPtr handle, byte alpha)
     {
-        if (!IsWindow(handle))
+        if (!IsWindow(handle)) throw new InvalidOperationException("La fenêtre n'existe plus.");
+        if (!_original.ContainsKey(handle))
         {
-            throw new InvalidOperationException("La fenêtre n'existe plus.");
+            var style = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
+            var layered = (style & WsExLayered) != 0;
+            uint key = 0, flags = 0;
+            byte oldAlpha = 255;
+            if (layered && !GetLayeredWindowAttributes(handle, out key, out oldAlpha, out flags))
+                throw new InvalidOperationException("Cette fenêtre gère elle-même sa transparence et ne peut pas être modifiée sans risque.");
+            _original.Add(handle, new OriginalState(style, layered, key, oldAlpha, flags));
         }
-
-        var addedLayeredStyle = false;
-        if (!_originalStates.ContainsKey(handle))
-        {
-            var originalStyle = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
-            var wasLayered = (originalStyle & WsExLayered) != 0;
-            uint originalColorKey = 0;
-            byte originalAlpha = byte.MaxValue;
-            uint originalFlags = 0;
-
-            if (wasLayered && !GetLayeredWindowAttributes(handle, out originalColorKey, out originalAlpha, out originalFlags))
-            {
-                throw new InvalidOperationException(
-                    "Cette fenêtre utilise une transparence gérée par l'application et ne peut pas être modifiée sans risque.");
-            }
-
-            _originalStates.Add(handle, new OriginalWindowState(originalStyle, wasLayered, originalColorKey, originalAlpha, originalFlags));
-        }
-
-        var state = _originalStates[handle];
-        if (!state.WasLayered)
-        {
-            if (!TrySetWindowLongPtr(handle, GwlExStyle, new IntPtr(state.ExtendedStyle | WsExLayered)))
-            {
-                _originalStates.Remove(handle);
-                throw LastWin32Exception("Impossible de modifier le style de la fenêtre");
-            }
-            addedLayeredStyle = true;
-        }
-
+        var state = _original[handle];
+        var styleNow = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
+        var added = (styleNow & WsExLayered) == 0;
+        if (added && !SetLong(handle, GwlExStyle, new IntPtr(styleNow | WsExLayered))) throw LastError("Impossible de modifier le style de la fenêtre");
         if (!SetLayeredWindowAttributes(handle, 0, alpha, LwaAlpha))
         {
-            var error = LastWin32Exception("Impossible d'appliquer l'opacité");
-            if (addedLayeredStyle)
-            {
-                TrySetWindowLongPtr(handle, GwlExStyle, new IntPtr(state.ExtendedStyle));
-                _originalStates.Remove(handle);
-            }
+            var error = LastError("Impossible d'appliquer l'opacité");
+            if (added && SetLong(handle, GwlExStyle, new IntPtr(state.Style))) _original.Remove(handle);
             throw error;
         }
-
-        _appliedOpacity[handle] = alpha;
+        _applied[handle] = alpha;
     }
 
-    private void RestoreCheckedWindows()
+    private void RestoreOne(IntPtr handle)
     {
-        var handles = GetCheckedHandles();
-        if (handles.Length == 0)
-        {
-            _status.Text = "Cochez au moins une fenêtre à restaurer.";
-            return;
-        }
-
-        var errors = RestoreWindows(handles);
+        var errors = RestoreWindows(new[] { handle });
+        var message = errors.Count == 0 ? $"FENÊTRE RESTAURÉE  •  {Description(handle)}" : string.Join(" | ", errors);
         RefreshWindows();
-        _status.Text = errors.Count == 0
-            ? $"{handles.Length} fenêtre(s) restaurée(s)."
-            : $"Restauration incomplète : {string.Join(" | ", errors)}";
+        _status.Text = message;
     }
 
-    private void RestoreAllWindows()
+    private void RestoreAll()
     {
-        var handles = _originalStates.Keys.ToArray();
+        var handles = _original.Keys.ToArray();
         var errors = RestoreWindows(handles);
         RefreshWindows();
-        _status.Text = errors.Count == 0
-            ? "Toutes les fenêtres modifiées ont été restaurées."
-            : $"Restauration incomplète : {string.Join(" | ", errors)}";
+        _status.Text = errors.Count == 0 ? $"ÉTAT INITIAL RESTAURÉ  •  {handles.Length} fenêtre(s)" : string.Join(" | ", errors);
     }
 
     private List<string> RestoreWindows(IEnumerable<IntPtr> handles)
@@ -343,119 +272,51 @@ internal sealed class MainForm : Form
         var errors = new List<string>();
         foreach (var handle in handles)
         {
-            if (!_originalStates.TryGetValue(handle, out var state))
-            {
-                continue;
-            }
-
-            if (!IsWindow(handle))
-            {
-                _originalStates.Remove(handle);
-                _appliedOpacity.Remove(handle);
-                continue;
-            }
-
-            var restored = state.WasLayered
+            if (!_original.TryGetValue(handle, out var state)) continue;
+            if (!IsWindow(handle)) { _original.Remove(handle); _applied.Remove(handle); _drafts.Remove(handle); continue; }
+            var ok = state.Layered
                 ? SetLayeredWindowAttributes(handle, state.ColorKey, state.Alpha, state.Flags)
-                : TrySetWindowLongPtr(handle, GwlExStyle, new IntPtr(state.ExtendedStyle));
-
-            if (restored)
-            {
-                _originalStates.Remove(handle);
-                _appliedOpacity.Remove(handle);
-            }
-            else
-            {
-                errors.Add($"{GetWindowDescription(handle)} : {LastWin32Exception("Impossible de restaurer la fenêtre").Message}");
-            }
+                : SetLong(handle, GwlExStyle, new IntPtr(state.Style));
+            if (ok) { _original.Remove(handle); _applied.Remove(handle); _drafts.Remove(handle); }
+            else errors.Add($"{Description(handle)} : {LastError("Impossible de restaurer la fenêtre").Message}");
         }
         return errors;
     }
 
-    private IntPtr[] GetCheckedHandles() => _windows.CheckedItems
-        .Cast<ListViewItem>()
-        .Select(item => (IntPtr)item.Tag!)
-        .ToArray();
-
-    private static string GetWindowDescription(IntPtr handle)
+    private static string Description(IntPtr handle)
     {
-        var length = GetWindowTextLength(handle);
-        var title = new StringBuilder(length + 1);
+        var title = new StringBuilder(GetWindowTextLength(handle) + 1);
         GetWindowText(handle, title, title.Capacity);
         return title.Length > 0 ? title.ToString() : $"Fenêtre {handle}";
     }
 
-    private static Win32Exception LastWin32Exception(string operation)
-    {
-        var error = Marshal.GetLastWin32Error();
-        return new Win32Exception(error, operation);
-    }
-
-    private readonly record struct WindowEntry(IntPtr Handle, string Title, string ProcessName);
-
-    private readonly record struct OriginalWindowState(
-        long ExtendedStyle,
-        bool WasLayered,
-        uint ColorKey,
-        byte Alpha,
-        uint Flags);
-
+    private static Win32Exception LastError(string message) => new(Marshal.GetLastWin32Error(), message);
+    private readonly record struct WindowInfo(IntPtr Handle, string Title, string Process);
+    private readonly record struct OriginalState(long Style, bool Layered, uint ColorKey, byte Alpha, uint Flags);
     private const int GwlExStyle = -20;
     private const long WsExLayered = 0x00080000L;
-    private const uint LwaAlpha = 0x00000002;
+    private const uint LwaAlpha = 2;
+    private delegate bool EnumProc(IntPtr handle, IntPtr lParam);
 
-    private delegate bool EnumWindowsProc(IntPtr handle, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindow(IntPtr handle);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowTextLength(IntPtr handle);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)] private static extern IntPtr GetWindowLong64(IntPtr handle, int index);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)] private static extern int GetWindowLong32(IntPtr handle, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] private static extern IntPtr SetWindowLong64(IntPtr handle, int index, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] private static extern int SetWindowLong32(IntPtr handle, int index, int value);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetLayeredWindowAttributes(IntPtr handle, uint colorKey, byte alpha, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetLayeredWindowAttributes(IntPtr handle, out uint colorKey, out byte alpha, out uint flags);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(IntPtr handle);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindow(IntPtr handle);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern int GetWindowTextLength(IntPtr handle);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr GetWindowLongPtr64(IntPtr handle, int index);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
-    private static extern int GetWindowLong32(IntPtr handle, int index);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr SetWindowLongPtr64(IntPtr handle, int index, IntPtr value);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
-    private static extern int SetWindowLong32(IntPtr handle, int index, int value);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetLayeredWindowAttributes(IntPtr handle, uint colorKey, byte alpha, uint flags);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetLayeredWindowAttributes(IntPtr handle, out uint colorKey, out byte alpha, out uint flags);
-
-    private static IntPtr GetWindowLongPtr(IntPtr handle, int index) =>
-        IntPtr.Size == 8 ? GetWindowLongPtr64(handle, index) : new IntPtr(GetWindowLong32(handle, index));
-
-    private static bool TrySetWindowLongPtr(IntPtr handle, int index, IntPtr value)
+    private static IntPtr GetLong(IntPtr h, int i) => IntPtr.Size == 8 ? GetWindowLong64(h, i) : new IntPtr(GetWindowLong32(h, i));
+    private static IntPtr GetWindowLongPtr(IntPtr h, int i) => GetLong(h, i);
+    private static bool SetLong(IntPtr h, int i, IntPtr v)
     {
         Marshal.SetLastPInvokeError(0);
-        var previous = IntPtr.Size == 8
-            ? SetWindowLongPtr64(handle, index, value)
-            : new IntPtr(SetWindowLong32(handle, index, value.ToInt32()));
-        return previous != IntPtr.Zero || Marshal.GetLastPInvokeError() == 0;
+        var old = IntPtr.Size == 8 ? SetWindowLong64(h, i, v) : new IntPtr(SetWindowLong32(h, i, v.ToInt32()));
+        return old != IntPtr.Zero || Marshal.GetLastPInvokeError() == 0;
     }
 }
