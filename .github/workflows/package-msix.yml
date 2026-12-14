@@ -1,0 +1,76 @@
+name: Package Microsoft Store MSIX
+
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: Package identity name from Partner Center
+        required: true
+        type: string
+      publisher:
+        description: Exact package publisher from Partner Center (for example CN=...)
+        required: true
+        type: string
+      publisher_display_name:
+        description: Publisher display name from Partner Center
+        required: true
+        type: string
+      version:
+        description: Four-part package version
+        required: true
+        default: 0.4.0.0
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Windows application
+        run: cargo build --release
+      - name: Create and sign MSIX
+        shell: pwsh
+        env:
+          STORE_IDENTITY_NAME: ${{ inputs.identity_name }}
+          STORE_PUBLISHER: ${{ inputs.publisher }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name }}
+          STORE_PACKAGE_VERSION: ${{ inputs.version }}
+          STORE_SIGNING_CERTIFICATE: ${{ secrets.STORE_SIGNING_CERTIFICATE }}
+          STORE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.STORE_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:STORE_SIGNING_CERTIFICATE -or -not $env:STORE_SIGNING_CERTIFICATE_PASSWORD) {
+            throw "Configure STORE_SIGNING_CERTIFICATE (base64 PFX) and STORE_SIGNING_CERTIFICATE_PASSWORD repository secrets."
+          }
+
+          $certificatePath = Join-Path $env:RUNNER_TEMP "nexus-store-signing.pfx"
+          try {
+            [System.IO.File]::WriteAllBytes(
+              $certificatePath,
+              [Convert]::FromBase64String($env:STORE_SIGNING_CERTIFICATE)
+            )
+            ./packaging/msix/Build-Msix.ps1 `
+              -IdentityName $env:STORE_IDENTITY_NAME `
+              -Publisher $env:STORE_PUBLISHER `
+              -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME `
+              -Version $env:STORE_PACKAGE_VERSION `
+              -ExePath ./target/release/nexus-window-opacity.exe `
+              -CertificatePath $certificatePath `
+              -CertificatePassword $env:STORE_SIGNING_CERTIFICATE_PASSWORD `
+              -OutputPath ./target/store
+          }
+          finally {
+            if (Test-Path -LiteralPath $certificatePath) {
+              Remove-Item -LiteralPath $certificatePath -Force
+            }
+          }
+      - name: Upload signed Store package
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-store-msix
+          path: target/store/*.msix
+          if-no-files-found: error
