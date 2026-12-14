@@ -36,6 +36,7 @@ internal sealed class MainForm : Form
     private readonly Dictionary<IntPtr, OriginalState> _original = new();
     private readonly Dictionary<IntPtr, byte> _applied = new();
     private readonly Dictionary<IntPtr, int> _drafts = new();
+    private readonly HashSet<IntPtr> _glassApplied = new();
     private List<WindowInfo> _detected = new();
 
     public MainForm()
@@ -278,11 +279,47 @@ internal sealed class MainForm : Form
     private void ApplyToWindow(IntPtr handle, int percent)
     {
         string message;
-        try { ApplyOpacity(handle, (byte)Math.Round(percent * 255.0 / 100)); message = $"OPACITÉ APPLIQUÉE  •  {Description(handle)}  •  {percent}%"; }
+        try
+        {
+            ApplyOpacity(handle, (byte)Math.Round(percent * 255.0 / 100));
+            if (SetGlassEffect(handle, true))
+            {
+                _glassApplied.Add(handle);
+                message = $"VERRE DÉPOLI APPLIQUÉ  •  {Description(handle)}  •  {percent}%";
+            }
+            else
+            {
+                message = $"OPACITÉ APPLIQUÉE  •  {Description(handle)}  •  {percent}%  •  Filtre indisponible sur cette fenêtre";
+            }
+        }
         catch (InvalidOperationException ex) { message = $"ÉCHEC  •  {Description(handle)} : {ex.Message}"; }
         catch (Win32Exception ex) { message = $"ÉCHEC  •  {Description(handle)} : {ex.Message}"; }
         RefreshWindows();
         _status.Text = message;
+    }
+
+    private static bool SetGlassEffect(IntPtr handle, bool enabled)
+    {
+        var policy = new AccentPolicy
+        {
+            State = enabled ? AccentEnableAcrylicBlurBehind : AccentDisabled,
+            GradientColor = enabled ? GlassTint : 0
+        };
+        var policySize = Marshal.SizeOf<AccentPolicy>();
+        var policyPointer = Marshal.AllocHGlobal(policySize);
+        try
+        {
+            Marshal.StructureToPtr(policy, policyPointer, false);
+            var data = new WindowCompositionAttributeData
+            {
+                Attribute = WcaAccentPolicy,
+                Data = policyPointer,
+                SizeOfData = policySize
+            };
+            return SetWindowCompositionAttribute(handle, ref data);
+        }
+        catch (EntryPointNotFoundException) { return false; }
+        finally { Marshal.FreeHGlobal(policyPointer); }
     }
 
     private void ApplyOpacity(IntPtr handle, byte alpha)
@@ -333,12 +370,18 @@ internal sealed class MainForm : Form
         foreach (var handle in handles)
         {
             if (!_original.TryGetValue(handle, out var state)) continue;
-            if (!IsWindow(handle)) { _original.Remove(handle); _applied.Remove(handle); _drafts.Remove(handle); continue; }
+            if (!IsWindow(handle)) { _original.Remove(handle); _applied.Remove(handle); _drafts.Remove(handle); _glassApplied.Remove(handle); continue; }
+            var glassRestored = !_glassApplied.Contains(handle) || SetGlassEffect(handle, false);
+            if (glassRestored) _glassApplied.Remove(handle);
             var ok = state.Layered
                 ? SetLayeredWindowAttributes(handle, state.ColorKey, state.Alpha, state.Flags)
                 : SetLong(handle, GwlExStyle, new IntPtr(state.Style));
-            if (ok) { _original.Remove(handle); _applied.Remove(handle); _drafts.Remove(handle); }
-            else errors.Add($"{Description(handle)} : {LastError("Impossible de restaurer la fenêtre").Message}");
+            if (ok && glassRestored) { _original.Remove(handle); _applied.Remove(handle); _drafts.Remove(handle); }
+            else
+            {
+                if (!ok) errors.Add($"{Description(handle)} : {LastError("Impossible de restaurer la fenêtre").Message}");
+                if (!glassRestored) errors.Add($"{Description(handle)} : impossible de désactiver le filtre de verre dépoli");
+            }
         }
         return errors;
     }
@@ -353,6 +396,27 @@ internal sealed class MainForm : Form
     private static Win32Exception LastError(string message) => new(Marshal.GetLastWin32Error(), message);
     private readonly record struct WindowInfo(IntPtr Handle, string Title, string Process);
     private readonly record struct OriginalState(long Style, bool Layered, uint ColorKey, byte Alpha, uint Flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccentPolicy
+    {
+        public int State;
+        public int Flags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowCompositionAttributeData
+    {
+        public int Attribute;
+        public IntPtr Data;
+        public int SizeOfData;
+    }
+
+    private const int WcaAccentPolicy = 19;
+    private const int AccentDisabled = 0;
+    private const int AccentEnableAcrylicBlurBehind = 4;
+    private const uint GlassTint = 0xCC2B2016;
     private const int GwlExStyle = -20;
     private const long WsExLayered = 0x00080000L;
     private const uint LwaAlpha = 2;
@@ -370,6 +434,10 @@ internal sealed class MainForm : Form
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int valueSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowCompositionAttribute(IntPtr handle, ref WindowCompositionAttributeData data);
 
     [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr handle);
