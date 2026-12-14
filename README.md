@@ -1,10 +1,10 @@
-# Fenêtres transparentes
+# NEXUS — Fenêtres transparentes
 
-Application Windows au thème futuriste pour régler l'opacité de chaque fenêtre indépendamment.
+Application Windows en Rust pour régler l'opacité de chaque fenêtre indépendamment.
 
 ## Interface verre optique
 
-La nouvelle présentation utilise le système DWM/Acrylic de Windows lorsqu'il est disponible :
+L'interface Rust utilise egui et l'API DWM/Acrylic de Windows lorsqu'elle est disponible :
 
 - arrière-plan translucide avec halos cyan et violet animés;
 - cartes semi-transparentes avec reflets lumineux;
@@ -25,8 +25,16 @@ Le filtre dépend de l'API Acrylic de Windows et peut être indisponible sur cer
 
 ## Prérequis et lancement
 
-Windows 10/11 et .NET 8 SDK. Dans le dossier du projet :
+Windows 10/11 et Rust stable. Dans le dossier du projet :
+
+```sh
+cargo run --release
+```
+
+Pour générer un exécutable Windows :
 
 ```powershell
-dotnet run
+cargo build --release
 ```
+
+L’exécutable se trouve dans `target/release/nexus-window-opacity.exe`.
