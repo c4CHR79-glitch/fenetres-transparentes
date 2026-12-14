@@ -35,6 +35,10 @@ mod app {
         size_of_data: usize,
     }
 
+    type SetWindowCompositionAttributeFn =
+        unsafe extern "system" fn(Hwnd, *mut WindowCompositionAttributeData) -> i32;
+    type FarProc = unsafe extern "system" fn() -> isize;
+
     #[link(name = "user32")]
     unsafe extern "system" {
         fn EnumWindows(
@@ -55,10 +59,6 @@ mod app {
             alpha: *mut u8,
             flags: *mut u32,
         ) -> i32;
-        fn SetWindowCompositionAttribute(
-            hwnd: Hwnd,
-            data: *mut WindowCompositionAttributeData,
-        ) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -71,6 +71,8 @@ mod app {
             image_name: *mut u16,
             size: *mut u32,
         ) -> i32;
+        fn GetModuleHandleW(module_name: *const u16) -> Hwnd;
+        fn GetProcAddress(module: Hwnd, name: *const u8) -> Option<FarProc>;
         fn CloseHandle(handle: Hwnd) -> i32;
         fn SetLastError(error: u32);
         fn GetLastError() -> u32;
@@ -591,7 +593,20 @@ mod app {
             data: &mut policy as *mut AccentPolicy as *mut c_void,
             size_of_data: mem::size_of::<AccentPolicy>(),
         };
-        unsafe { SetWindowCompositionAttribute(handle, &mut data) != 0 }
+        unsafe {
+            let module_name: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+            let module = GetModuleHandleW(module_name.as_ptr());
+            if module.is_null() {
+                return false;
+            }
+            let Some(function) =
+                GetProcAddress(module, c"SetWindowCompositionAttribute".as_ptr().cast())
+            else {
+                return false;
+            };
+            let function: SetWindowCompositionAttributeFn = mem::transmute(function);
+            function(handle, &mut data) != 0
+        }
     }
 
     fn hwnd(handle: isize) -> Hwnd {
