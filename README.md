@@ -2,6 +2,16 @@
 
 Application Windows au thème futuriste pour régler l'opacité de chaque fenêtre indépendamment.
 
+## Interface verre optique
+
+La nouvelle présentation utilise le système DWM/Acrylic de Windows 11 lorsqu'il est disponible :
+
+- arrière-plan translucide avec halos cyan et violet animés;
+- cartes semi-transparentes avec reflets lumineux;
+- textes nets renforcés au-dessus du fond translucide;
+- recherche et commandes dans une interface pleine largeur;
+- retour automatique à l'état initial à la fermeture.
+
 ## Utilisation
 
 - Cliquez sur **Actualiser** pour détecter les fenêtres visibles.

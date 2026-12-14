@@ -8,11 +8,14 @@ namespace FenetresTransparentes;
 
 internal sealed class MainForm : Form
 {
-    private static readonly Color Bg = Color.FromArgb(8, 13, 27);
-    private static readonly Color CardColor = Color.FromArgb(16, 25, 45);
-    private static readonly Color Cyan = Color.FromArgb(52, 220, 235);
-    private static readonly Color Pale = Color.FromArgb(225, 238, 250);
-    private static readonly Color Muted = Color.FromArgb(126, 151, 177);
+    private static readonly Color Bg = Color.FromArgb(42, 8, 13, 27);
+    private static readonly Color CardColor = Color.FromArgb(78, 12, 28, 48);
+    private static readonly Color Cyan = Color.FromArgb(72, 230, 246);
+    private static readonly Color Violet = Color.FromArgb(165, 112, 255);
+    private static readonly Color Pale = Color.FromArgb(242, 248, 255);
+    private static readonly Color Muted = Color.FromArgb(150, 174, 196);
+    private readonly System.Windows.Forms.Timer _backgroundPulse = new() { Interval = 40 };
+    private double _phase;
     private readonly FlowLayoutPanel _list = new()
     {
         AutoScroll = true, BackColor = Bg, Dock = DockStyle.Fill,
@@ -21,7 +24,7 @@ internal sealed class MainForm : Form
     private readonly TextBox _search = new()
     {
         PlaceholderText = "Rechercher une fenêtre...", Width = 260,
-        BackColor = CardColor, ForeColor = Pale, BorderStyle = BorderStyle.FixedSingle
+        BackColor = CardColor, ForeColor = Pale, BorderStyle = BorderStyle.None
     };
     private readonly Label _status = new()
     {
@@ -41,9 +44,18 @@ internal sealed class MainForm : Form
         Size = new Size(1120, 760);
         MinimumSize = new Size(900, 620);
         StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        DoubleBuffered = true;
         BackColor = Bg;
         ForeColor = Pale;
         Font = new Font("Segoe UI", 9);
+        EnableAcrylicBackdrop();
+        _backgroundPulse.Tick += (_, _) =>
+        {
+            _phase += 0.018;
+            Invalidate();
+        };
+        _backgroundPulse.Start();
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(18, 14, 18, 10), ColumnCount = 1, RowCount = 4 };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -74,6 +86,7 @@ internal sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        _backgroundPulse.Stop();
         var errors = RestoreWindows(_original.Keys.ToArray());
         if (errors.Count > 0)
         {
@@ -84,16 +97,49 @@ internal sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        using var brush = new SolidBrush(Bg);
+        e.Graphics.FillRectangle(brush, ClientRectangle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var pulse = (float)((Math.Sin(_phase) + 1) * 0.5);
+        var center = new PointF(ClientSize.Width - 170, 145);
+        using var glow = new SolidBrush(Color.FromArgb((int)(28 + pulse * 22), Violet));
+        e.Graphics.FillEllipse(glow, center.X - 90, center.Y - 90, 180, 180);
+        center = new PointF(110, ClientSize.Height - 70);
+        using var cyanGlow = new SolidBrush(Color.FromArgb((int)(18 + pulse * 18), Cyan));
+        e.Graphics.FillEllipse(cyanGlow, center.X - 120, center.Y - 120, 240, 240);
+    }
+
+    private void EnableAcrylicBackdrop()
+    {
+        var margin = new Margins { Left = -1, Top = -1, Right = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(Handle, ref margin);
+        int backdropType = 4;
+        DwmSetWindowAttribute(Handle, 38, ref backdropType, sizeof(int));
+    }
+
     private Panel CreateHeader()
     {
         var panel = new Panel { Dock = DockStyle.Fill, BackColor = CardColor };
         panel.Paint += (_, e) =>
         {
-            using var brush = new LinearGradientBrush(panel.ClientRectangle, Color.FromArgb(19, 38, 68), Color.FromArgb(12, 19, 38), LinearGradientMode.Horizontal);
+            using var brush = new LinearGradientBrush(panel.ClientRectangle,
+                Color.FromArgb(118, 26, 48, 92),
+                Color.FromArgb(118, 28, 25, 64),
+                LinearGradientMode.Horizontal);
             e.Graphics.FillRectangle(brush, panel.ClientRectangle);
-            using var border = new Pen(Color.FromArgb(75, Cyan));
+            using var cyanGlow = new LinearGradientBrush(panel.ClientRectangle,
+                Color.FromArgb(220, Cyan), Color.FromArgb(220, Violet),
+                LinearGradientMode.Horizontal);
+            using var border = new Pen(Color.FromArgb(105, Cyan));
             e.Graphics.DrawRectangle(border, 0, 0, panel.Width - 1, panel.Height - 1);
-            using var glow = new Pen(Cyan, 3);
+            using var glow = new Pen(cyanGlow, 3);
             e.Graphics.DrawLine(glow, 0, 0, 0, panel.Height);
         };
         panel.Controls.Add(new Label { Text = "NEXUS", AutoSize = true, BackColor = Color.Transparent, ForeColor = Pale, Font = new Font("Segoe UI", 25, FontStyle.Bold), Location = new Point(24, 14) });
@@ -152,7 +198,21 @@ internal sealed class MainForm : Form
     private Panel CreateCard(WindowInfo window, int width)
     {
         var card = new Panel { Width = width, Height = 138, Margin = new Padding(0, 0, 0, 12), BackColor = CardColor, Padding = new Padding(12) };
-        card.Paint += (_, e) => { using var pen = new Pen(Color.FromArgb(65, Cyan)); e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1); };
+        card.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var fill = new LinearGradientBrush(card.ClientRectangle,
+                Color.FromArgb(105, 24, 48, 78),
+                Color.FromArgb(82, 20, 30, 70),
+                LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(fill, card.ClientRectangle);
+            using var edge = new LinearGradientBrush(card.ClientRectangle,
+                Color.FromArgb(150, Cyan),
+                Color.FromArgb(120, Violet),
+                LinearGradientMode.Horizontal);
+            using var pen = new Pen(edge, 1.2f);
+            e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+        };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = CardColor, Padding = new Padding(8, 4, 8, 4), ColumnCount = 3, RowCount = 2 };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
@@ -297,6 +357,19 @@ internal sealed class MainForm : Form
     private const long WsExLayered = 0x00080000L;
     private const uint LwaAlpha = 2;
     private delegate bool EnumProc(IntPtr handle, IntPtr lParam);
+    private struct Margins
+    {
+        public int Left;
+        public int Right;
+        public int Top;
+        public int Bottom;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr handle, ref Margins margins);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int valueSize);
 
     [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr handle);
